@@ -86,6 +86,8 @@ public class UnityPlayerActivity extends ActivityGroup implements IUnityPlayerLi
     // Setup activity layout
     @Override protected void onCreate(Bundle savedInstanceState) {
         Constants.initConstants(this);
+        // Start every launcher session with a fresh log file
+        Logger.getInstance().reset();
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);

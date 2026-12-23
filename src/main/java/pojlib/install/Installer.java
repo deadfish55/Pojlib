@@ -1,6 +1,7 @@
 package pojlib.install;
 
 import android.app.Activity;
+import android.content.Context;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
@@ -18,8 +19,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -31,18 +32,22 @@ import java.util.concurrent.TimeUnit;
 public class Installer {
 
     public static void installJVM(Activity activity) {
+        installJVM((Context) activity);
+    }
+
+    public static void installJVM(Context context) {
         Logger.getInstance().appendToLog("Checking JRE");
-        File jre = new File(activity.getFilesDir(), "runtimes/JRE");
+        File jre = new File(context.getFilesDir(), "runtimes/JRE");
         String jreURL = "https://github.com/QuestCraftPlusPlus/android-openjdk-build-multiarch/releases/latest/download/JRE.zip";
 
         try {
             if (!jre.exists()) {
                 Logger.getInstance().appendToLog("Installing JRE");
-                File jreZip = new File(activity.getFilesDir() + "/runtimes/JRE.zip");
+                File jreZip = new File(context.getFilesDir() + "/runtimes/JRE.zip");
                 DownloadUtils.downloadFile(jreURL, jreZip);
                 DownloadManager.reset();
-                FileUtil.unzipArchive(jreZip.getPath(), activity.getFilesDir() + "/runtimes/JRE");
-                Files.copy(Paths.get(activity.getApplicationInfo().nativeLibraryDir + "/libawt_xawt.so"), Paths.get(activity.getFilesDir() + "/runtimes/JRE/lib/libawt_xawt.so"));
+                FileUtil.unzipArchive(jreZip.getPath(), context.getFilesDir() + "/runtimes/JRE");
+                Files.copy(Paths.get(context.getApplicationInfo().nativeLibraryDir + "/libawt_xawt.so"), Paths.get(context.getFilesDir() + "/runtimes/JRE/lib/libawt_xawt.so"));
                 jreZip.delete();
             }
 
@@ -92,10 +97,16 @@ public class Installer {
     public static CompletableFuture<String> installLibraries(VersionInfo versionInfo, String gameDir) throws IOException {
         return CompletableFuture.supplyAsync(() -> {
             Logger.getInstance().appendToLog("Checking Libraries for: " + versionInfo.id);
-            StringJoiner classpath = new StringJoiner(File.pathSeparator);
+            LinkedHashSet<String> classpath = new LinkedHashSet<>();
+            boolean isFabric = versionInfo.id != null && versionInfo.id.contains("fabric");
+            boolean isForge = versionInfo.id != null && versionInfo.id.contains("forge");
 
             for (VersionInfo.Library library : versionInfo.libraries) {
-                if (library.name.contains("lwjgl") || (library.name.contains("org.ow2.asm")) & !versionInfo.id.contains("fabric")) {
+                if (library.name.contains("lwjgl")) {
+                    continue;
+                }
+                // Mojang's ASM stays off the classpath for vanilla and Fabric, but mod loaders such as Forge ship their own ASM copy that the game needs
+                if (library.name.contains("org.ow2.asm") && !isFabric && !isForge) {
                     continue;
                 }
                 for (int i = 0; i < 5; i++) {
@@ -107,18 +118,27 @@ public class Installer {
 
                     //Null means mod lib, otherwise vanilla lib
                     try {
-                        if (library.downloads == null) {
+                        if (library.downloads == null || library.downloads.artifact == null) {
                             String path = parseLibraryNameToPath(library.name);
                             libraryFile = new File(gameDir + "/libraries/", path);
-                            sha1 = APIHandler.getRaw(library.url + path + ".sha1");
+                            String baseUrl = library.url != null ? library.url : Constants.FORGE_MAVEN_URL + "/";
+                            if (!baseUrl.endsWith("/")) baseUrl += "/";
+                            sha1 = APIHandler.getRaw(baseUrl + path + ".sha1");
                             if (!libraryFile.exists()) {
                                 Logger.getInstance().appendToLog("Downloading: " + library.name);
-                                DownloadUtils.downloadFile(library.url + path, libraryFile);
+                                DownloadUtils.downloadFile(baseUrl + path, libraryFile);
                             }
                         } else {
                             VersionInfo.Library.Artifact artifact = library.downloads.artifact;
                             libraryFile = new File(gameDir + "/libraries/", artifact.path);
+                            if (artifact.url == null || artifact.url.isEmpty()) {
+                                // Artifact produced by the mod loader installer (for example the patched Forge client jar)
+                                if (libraryFile.exists()) classpath.add(libraryFile.getAbsolutePath());
+                                else Logger.getInstance().appendToLog("Missing generated library: " + library.name);
+                                break;
+                            }
                             sha1 = artifact.sha1;
+                            if (sha1 != null && sha1.isEmpty()) sha1 = null;
                             if (!libraryFile.exists()) {
                                 Logger.getInstance().appendToLog("Downloading: " + library.name);
                                 DownloadUtils.downloadFile(artifact.url, libraryFile, artifact.size);
@@ -140,7 +160,7 @@ public class Installer {
             classpath.add(Constants.USER_HOME + "/hacks/ResConfHack.jar");
 
             Logger.getInstance().appendToLog("Libraries installed");
-            return classpath.toString();
+            return String.join(File.pathSeparator, classpath);
         });
     }
 
@@ -241,11 +261,19 @@ public class Installer {
 
     //Used for mod libraries, vanilla is handled a different (tbh better) way
     private static String parseLibraryNameToPath(String libraryName) {
+        String extension = "jar";
+        int extensionIndex = libraryName.indexOf('@');
+        if (extensionIndex >= 0) {
+            extension = libraryName.substring(extensionIndex + 1);
+            libraryName = libraryName.substring(0, extensionIndex);
+        }
+
         String[] parts = libraryName.split(":");
         String location = parts[0].replace(".", "/");
         String name = parts[1];
         String version = parts[2];
+        String classifier = parts.length > 3 ? "-" + parts[3] : "";
 
-        return String.format("%s/%s/%s/%s", location, name, version, name + "-" + version + ".jar");
+        return String.format("%s/%s/%s/%s-%s%s.%s", location, name, version, name, version, classifier, extension);
     }
 }

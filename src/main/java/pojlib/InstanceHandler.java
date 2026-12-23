@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -24,6 +25,9 @@ import java.util.function.Consumer;
 
 import pojlib.account.MinecraftAccount;
 import pojlib.install.FabricMeta;
+import pojlib.install.ForgeInstall;
+import pojlib.install.ForgeInstallService;
+import pojlib.install.ForgeMeta;
 import pojlib.install.Installer;
 import pojlib.install.MinecraftMeta;
 import pojlib.install.QuiltMeta;
@@ -141,7 +145,8 @@ public class InstanceHandler {
         }
 
         VersionInfo modLoaderVersionInfo = null;
-        switch (modLoader) {
+        String forgeId = null;
+        switch (modLoader == null ? "" : modLoader) {
             case "Fabric": {
                 FabricMeta.FabricVersion fabricVersion = FabricMeta.getLatestVersion();
                 assert fabricVersion != null;
@@ -154,18 +159,35 @@ public class InstanceHandler {
                 modLoaderVersionInfo = QuiltMeta.getVersionInfo(quiltVersion, minecraftVersion);
                 break;
             }
-            case "Forge":
-            case "NeoForge": {
+            case "Forge": {
+                String forgeVersion = ForgeMeta.getLatestVersion(minecraftVersion);
+                if (forgeVersion == null) {
+                    Logger.getInstance().appendToLog("No Forge build found for Minecraft " + minecraftVersion);
+                    return null;
+                }
+                modLoaderVersionInfo = ForgeMeta.getVersionInfo(minecraftVersion, forgeVersion);
+                if (modLoaderVersionInfo == null) {
+                    Logger.getInstance().appendToLog("Failed to prepare Forge " + forgeVersion + " for Minecraft " + minecraftVersion);
+                    return null;
+                }
+                forgeId = modLoaderVersionInfo.id;
                 break;
+            }
+            default: {
+                Logger.getInstance().appendToLog("Unsupported mod loader: " + modLoader);
+                return null;
             }
         }
 
         VersionInfo minecraftVersionInfo = MinecraftMeta.getVersionInfo(minecraftVersion);
         instance.versionType = minecraftVersionInfo.type;
         instance.mainClass = modLoaderVersionInfo.mainClass;
+        instance.modLoader = modLoader;
+        instance.versionId = forgeId;
 
         // Install minecraft
         VersionInfo finalModLoaderVersionInfo = modLoaderVersionInfo;
+        String finalForgeId = forgeId;
 
         if(instances.instances == null) {
             instances.instances = new MinecraftInstances.Instance[0];
@@ -178,20 +200,25 @@ public class InstanceHandler {
         CompletableFuture.supplyAsync(() ->
         {
             try {
-                CompletableFuture<String> clientClasspath = Installer.installClient(minecraftVersionInfo, gameDir);
-                CompletableFuture<String> minecraftClasspath = Installer.installLibraries(minecraftVersionInfo, gameDir);
-                CompletableFuture<String> modLoaderClasspath = Installer.installLibraries(finalModLoaderVersionInfo, gameDir);
-                CompletableFuture<String> assetsFuture = Installer.installAssets(minecraftVersionInfo, gameDir);
-                String lwjgl = UnityPlayerActivity.installLWJGL(activity);
+                if (finalForgeId != null) {
+                    installForge(activity, instance, minecraftVersionInfo, finalModLoaderVersionInfo, finalForgeId, gameDir);
+                } else {
+                    CompletableFuture<String> clientClasspath = Installer.installClient(minecraftVersionInfo, gameDir);
+                    CompletableFuture<String> minecraftClasspath = Installer.installLibraries(minecraftVersionInfo, gameDir);
+                    CompletableFuture<String> modLoaderClasspath = Installer.installLibraries(finalModLoaderVersionInfo, gameDir);
+                    CompletableFuture<String> assetsFuture = Installer.installAssets(minecraftVersionInfo, gameDir);
+                    String lwjgl = UnityPlayerActivity.installLWJGL(activity);
 
-                CompletableFuture<Void> installFuture = CompletableFuture.allOf(clientClasspath, minecraftClasspath, modLoaderClasspath, assetsFuture);
-                installFuture.get();
+                    CompletableFuture<Void> installFuture = CompletableFuture.allOf(clientClasspath, minecraftClasspath, modLoaderClasspath, assetsFuture);
+                    installFuture.get();
 
-                instance.classpath = clientClasspath.get() + File.pathSeparator + minecraftClasspath.get() + File.pathSeparator + modLoaderClasspath.get() + File.pathSeparator + lwjgl;
+                    instance.classpath = joinClasspath(clientClasspath.get(), minecraftClasspath.get(), modLoaderClasspath.get(), lwjgl);
 
-                instance.assetsDir = assetsFuture.get();
-                Installer.moveLocalAssets(activity, instance);
-            } catch (IOException | ExecutionException | InterruptedException e) {
+                    instance.assetsDir = assetsFuture.get();
+                    Installer.moveLocalAssets(activity, instance);
+                }
+            } catch (Exception e) {
+                Logger.getInstance().appendToLog("Instance setup failed: " + e);
                 e.printStackTrace();
             }
             instance.assetIndex = minecraftVersionInfo.assetIndex.id;
@@ -258,7 +285,68 @@ public class InstanceHandler {
         return false;
     }
 
+    private static final long FORGE_INSTALL_TIMEOUT_MS = 15 * 60 * 1000L;
+
+    // Sets up a Forge instance: vanilla files, the official Forge installer (run in its own process) and launch data
+    private static void installForge(Activity activity, MinecraftInstances.Instance instance, VersionInfo minecraftVersionInfo, VersionInfo forgeVersionInfo, String forgeId, String gameDir) throws Exception {
+        Logger logger = Logger.getInstance();
+        logger.appendToLog("Installing Forge " + forgeId);
+
+        CompletableFuture<String> clientFuture = Installer.installClient(minecraftVersionInfo, gameDir);
+        CompletableFuture<String> vanillaLibsFuture = Installer.installLibraries(minecraftVersionInfo, gameDir);
+        CompletableFuture<String> assetsFuture = Installer.installAssets(minecraftVersionInfo, gameDir);
+        UnityPlayerActivity.installLWJGL(activity);
+
+        clientFuture.get();
+        String vanillaLibs = vanillaLibsFuture.get();
+        String assetsDir = assetsFuture.get();
+
+        File root = new File(gameDir);
+        ForgeInstall.prepareInstallFiles(root, minecraftVersionInfo.id);
+
+        if (!ForgeInstall.isInstalled(root, forgeId)) {
+            ForgeInstall.clearInstallState(root);
+            File installerFile = ForgeMeta.getInstallerFile(forgeId);
+            if (!ForgeInstallService.start(activity, installerFile, forgeId)) {
+                logger.appendToLog("Could not start the Forge installer service");
+                return;
+            }
+            logger.appendToLog("Running the Forge installer. This can take a few minutes...");
+            if (!ForgeInstall.awaitInstalled(root, forgeId, FORGE_INSTALL_TIMEOUT_MS)) {
+                logger.appendToLog("Forge installation failed. See the log above for details.");
+                return;
+            }
+        }
+        logger.appendToLog("Forge installed");
+
+        // The patched Forge client jar replaces the vanilla client jar, so the vanilla jar stays off the classpath
+        String forgeLibs = Installer.installLibraries(forgeVersionInfo, gameDir).get();
+        instance.classpath = joinClasspath(vanillaLibs, forgeLibs);
+        instance.mainClass = forgeVersionInfo.mainClass;
+        instance.versionId = forgeId;
+        instance.modLoader = "Forge";
+        instance.jvmArgs = ForgeInstall.resolveJvmArgs(forgeVersionInfo, root, forgeId);
+        instance.gameArgs = ForgeInstall.resolveGameArgs(forgeVersionInfo, root, forgeId);
+        instance.assetsDir = assetsDir;
+
+        Installer.moveLocalAssets(activity, instance);
+        ForgeInstall.prepareGameDir(new File(instance.gameDir));
+    }
+
+    private static String joinClasspath(String... parts) {
+        LinkedHashSet<String> entries = new LinkedHashSet<>();
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            entries.addAll(Arrays.asList(part.split(File.pathSeparator)));
+        }
+        return String.join(File.pathSeparator, entries);
+    }
+
     private static boolean isCoreMod(MinecraftInstances.Instance instance, ProjectInfo oldInfo) {
+        // The mod list in mods.json only holds Fabric mods
+        if (!instance.isFabricLike()) {
+            return false;
+        }
         // Check if its a coremod
         ModsJson oldMods = instance.parseModsJson(Constants.USER_HOME + "/mods.json");
         if(oldMods != null) {

@@ -25,13 +25,16 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
-    - name: Set up Android SDK
-      uses: android-actions/setup-android@v3
-
     - name: Install Android SDK packages
       run: |
-        yes | sdkmanager --licenses > /dev/null || true
-        sdkmanager --install "platforms;android-34" "build-tools;30.0.3" "ndk;26.1.10909125" "platform-tools"
+        echo "ANDROID_HOME=$ANDROID_HOME"
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -x "$SDKMANAGER" ]; then
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)
+        fi
+        echo "SDKMANAGER=$SDKMANAGER"
+        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        "$SDKMANAGER" --install "platforms;android-34" "build-tools;30.0.3" "ndk;26.1.10909125" "platform-tools"
 
     - name: Make Gradle wrapper executable
       run: chmod +x ./gradlew

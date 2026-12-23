@@ -77,16 +77,38 @@ public class MinecraftInstances {
         public String mainClass;
         public ProjectInfo[] extProjects;
         public boolean defaultMods;
+        /** Mod loader used by this instance: "Fabric", "Quilt", "Forge". Null means Fabric (legacy instances). */
+        public String modLoader;
+        /** Version id passed to the game, e.g. "1.20.1-forge-47.4.32". Falls back to versionName when null. */
+        public String versionId;
+        /** Extra JVM arguments from the mod loader profile (Forge: module path, add-opens, ...). */
+        public String[] jvmArgs;
+        /** Extra game arguments from the mod loader profile (Forge: --launchTarget, --fml.*). */
+        public String[] gameArgs;
+
+        public boolean isFabricLike() {
+            return modLoader == null || modLoader.equalsIgnoreCase("Fabric") || modLoader.equalsIgnoreCase("Quilt");
+        }
 
         public List<String> generateLaunchArgs(MinecraftAccount account) {
-            String[] mcArgs = {"--username", account.username, "--version", versionName, "--gameDir", gameDir,
+            // Forge uses its own version id, e.g. "1.20.1-forge-47.4.32"
+            String launchVersion = (versionId != null && !versionId.isEmpty()) ? versionId : versionName;
+            String[] mcArgs = {"--username", account.username, "--version", launchVersion, "--gameDir", gameDir,
                     "--assetsDir", assetsDir, "--assetIndex", assetIndex, "--uuid", account.uuid.replace("-", ""),
                     "--accessToken", account.accessToken, "--userType", account.userType, "--versionType", "release"};
 
             List<String> allArgs = new ArrayList<>();
+            // Mod loader JVM arguments
+            if (jvmArgs != null) {
+                allArgs.addAll(Arrays.asList(jvmArgs));
+            }
             allArgs.add("-cp");
             allArgs.add(classpath);
             allArgs.add(mainClass);
+            // Mod loader game arguments
+            if (gameArgs != null) {
+                allArgs.addAll(Arrays.asList(gameArgs));
+            }
             allArgs.addAll(Arrays.asList(mcArgs));
             if (account.isDemoMode) {
                 allArgs.add("--demo");
@@ -105,6 +127,7 @@ public class MinecraftInstances {
         public ModsJson parseModsJson(String jsonPath) {
             return GsonUtils.jsonFileToObject(jsonPath, ModsJson.class);
         }
+
 
         private ModsJson downloadCurrentModsJson(String userHome) throws Exception {
             File mods = new File(userHome + "/new_mods.json");
@@ -241,6 +264,11 @@ public class MinecraftInstances {
         public void updateMods(MinecraftInstances instances) {
             if(extProjects == null) {
                 extProjects = new ProjectInfo[0];
+            }
+            if(!isFabricLike()) {
+                // QuestCraft's mod list only holds Fabric mods, so never install it into a Forge instance
+                GsonUtils.objectToJsonFile(Constants.USER_HOME + "/instances.json", instances);
+                return;
             }
             try {
                 ModsJson newMods = downloadCurrentModsJson(Constants.USER_HOME);

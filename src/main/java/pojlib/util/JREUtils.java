@@ -147,17 +147,21 @@ public class JREUtils {
     }
 
     public static void setJavaEnvironment(Activity activity, MinecraftInstances.Instance instance) throws Throwable {
+        setJavaEnvironment((Context) activity, instance);
+    }
+
+    public static void setJavaEnvironment(Context context, MinecraftInstances.Instance instance) throws Throwable {
         Map<String, String> envMap = new ArrayMap<>();
-        envMap.put("POJLIB_NATIVEDIR", activity.getApplicationInfo().nativeLibraryDir);
-        envMap.put("JAVA_HOME", activity.getFilesDir() + "/runtimes/JRE");
+        envMap.put("POJLIB_NATIVEDIR", context.getApplicationInfo().nativeLibraryDir);
+        envMap.put("JAVA_HOME", context.getFilesDir() + "/runtimes/JRE");
         envMap.put("HOME", instance.gameDir);
         //envMap.put("APP_HOME", Constants.USER_HOME);
-        envMap.put("TMPDIR", activity.getCacheDir().getAbsolutePath());
+        envMap.put("TMPDIR", context.getCacheDir().getAbsolutePath());
         envMap.put("VR_MODEL", API.model);
         envMap.put("POJLIB_RENDERER", "LightThinWrapper");
 
         envMap.put("LD_LIBRARY_PATH", LD_LIBRARY_PATH);
-        envMap.put("PATH", activity.getFilesDir() + "/runtimes/JRE/bin:" + Os.getenv("PATH"));
+        envMap.put("PATH", context.getFilesDir() + "/runtimes/JRE/bin:" + Os.getenv("PATH"));
 
         File customEnvFile = new File(Constants.USER_HOME, "custom_env.txt");
         if (customEnvFile.exists() && customEnvFile.isFile()) {
@@ -176,8 +180,8 @@ public class JREUtils {
             Os.setenv(env.getKey(), env.getValue(), true);
         }
 
-        File serverFile = new File(activity.getFilesDir() + "/runtimes/JRE/lib/server/libjvm.so");
-        jvmLibraryPath = activity.getFilesDir() + "/runtimes/JRE/lib/" + (serverFile.exists() ? "server" : "client");
+        File serverFile = new File(context.getFilesDir() + "/runtimes/JRE/lib/server/libjvm.so");
+        jvmLibraryPath = context.getFilesDir() + "/runtimes/JRE/lib/" + (serverFile.exists() ? "server" : "client");
         Log.d("DynamicLoader","Base LD_LIBRARY_PATH: "+LD_LIBRARY_PATH);
         Log.d("DynamicLoader","Internal LD_LIBRARY_PATH: "+jvmLibraryPath+":"+LD_LIBRARY_PATH);
         setLdLibraryPath(jvmLibraryPath+":"+LD_LIBRARY_PATH);
@@ -193,11 +197,15 @@ public class JREUtils {
     }
 
     public static int launchJavaVM(final Activity activity, final List<String> JVMArgs, MinecraftInstances.Instance instance) throws Throwable {
-        JREUtils.relocateLibPath(activity);
-        setJavaEnvironment(activity, instance);
+        return launchJavaVM((Context) activity, JVMArgs, instance);
+    }
+
+    public static int launchJavaVM(final Context context, final List<String> JVMArgs, MinecraftInstances.Instance instance) throws Throwable {
+        JREUtils.relocateLibPath(context);
+        setJavaEnvironment(context, instance);
 
         final String graphicsLib = loadGraphicsLibrary();
-        List<String> userArgs = getJavaArgs(activity, instance);
+        List<String> userArgs = getJavaArgs(context, instance);
 
         //Add automatically generated args
         if (API.customRAMValue) {
@@ -205,7 +213,7 @@ public class JREUtils {
             userArgs.add("-Xms" + API.memoryValue + "M");
             userArgs.add("-Xmx" + API.memoryValue + "M");
         } else {
-            ActivityManager manager = (ActivityManager) activity.getSystemService(Activity.ACTIVITY_SERVICE);
+            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.MemoryInfo ami = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(ami);
             long availMem = (ami.availMem-ami.threshold)/(1024*1024);
@@ -242,7 +250,7 @@ public class JREUtils {
         userArgs.addAll(JVMArgs);
         System.out.println(JVMArgs);
 
-        runtimeDir = activity.getFilesDir() + "/runtimes/JRE";
+        runtimeDir = context.getFilesDir() + "/runtimes/JRE";
 
         initJavaRuntime();
         chdir(instance.gameDir);

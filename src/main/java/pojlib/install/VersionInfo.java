@@ -19,6 +19,8 @@ public class VersionInfo {
     public Arguments arguments;
     @SerializedName("assets")
     public String assets;
+    @SerializedName("inheritsFrom")
+    public String inheritsFrom;
 
     public static class AssetIndex {
         @SerializedName("id")

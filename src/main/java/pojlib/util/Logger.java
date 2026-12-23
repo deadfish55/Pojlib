@@ -3,6 +3,7 @@ package pojlib.util;
 import androidx.annotation.Keep;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.ref.WeakReference;
@@ -23,15 +24,14 @@ public class Logger {
         this("latestlog.txt");
     }
 
-    private Logger(String fileName){
+        private Logger(String fileName){
         mLogFile = new File(Constants.USER_HOME, fileName);
-        // Make a new instance of the log file
-        mLogFile.delete();
-        try {
-            mLogFile.createNewFile();
-            mLogStream = new PrintStream(mLogFile.getAbsolutePath());
+        // Open in append mode: helper processes (like the Forge installer) write to the same log
+        try{
+            File parent = mLogFile.getParentFile();
+            if (parent != null) parent.mkdirs();
+            mLogStream = new PrintStream(new FileOutputStream(mLogFile, true), true);
         }catch (IOException e){e.printStackTrace();}
-
     }
 
     private static final class SLoggerSingletonHolder {
@@ -58,9 +58,10 @@ public class Logger {
     /** Reset the log file, effectively erasing any previous logs */
     public void reset(){
         try{
+            if(mLogStream != null) mLogStream.close();
             mLogFile.delete();
             mLogFile.createNewFile();
-            mLogStream = new PrintStream(mLogFile.getAbsolutePath());
+            mLogStream = new PrintStream(new FileOutputStream(mLogFile, true), true);
         }catch (IOException e){ e.printStackTrace();}
     }
 

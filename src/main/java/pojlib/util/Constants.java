@@ -1,6 +1,7 @@
 package pojlib.util;
 
 import android.app.Activity;
+import android.content.Context;
 
 public class Constants {
 
@@ -11,6 +12,12 @@ public class Constants {
     public static final String FABRIC_META_URL = "https://meta.fabricmc.net/v2";
 
     public static final String QUILT_META_URL = "https://meta.quiltmc.org/v3";
+
+    public static final String FORGE_MAVEN_URL = "https://maven.minecraftforge.net";
+
+    public static final String FORGE_MAVEN_METADATA_URL = FORGE_MAVEN_URL + "/net/minecraftforge/forge/maven-metadata.xml";
+
+    public static final String FORGE_PROMOTIONS_URL = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 
     public static final String OAUTH_TOKEN_URL = "https://login.live.com/oauth20_token.srf";
 
@@ -29,6 +36,10 @@ public class Constants {
     public static String USER_HOME;
 
     public static void initConstants(Activity activity) {
-        USER_HOME = activity.getExternalFilesDir(null).getAbsolutePath();
+        initConstants((Context) activity);
+    }
+
+    public static void initConstants(Context context) {
+        USER_HOME = context.getExternalFilesDir(null).getAbsolutePath();
     }
 }
